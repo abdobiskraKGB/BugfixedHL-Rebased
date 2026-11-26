@@ -632,31 +632,40 @@ static bool GetMagnetTargetAngles(Vector inAngles, Vector &outAimAngles)
 	float bestDist = cl_magnet_radius.GetFloat();
 	bool found = false;
 
-	for (int i = 1; i <= 32; i++)
+	// البحث في جميع الكيانات المحتملة للاعبين والبوتات (من 1 إلى 64)
+	for (int i = 1; i <= 64; i++)
 	{
 		if (i == pLocal->index)
 			continue;
 
 		cl_entity_t *ent = gEngfuncs.GetEntityByIndex(i);
-		if (!ent || !ent->player)
+		if (!ent)
 			continue;
 
+		// التحقق أنه لاعب أو بوت حي
+		if (!ent->player && ent->curstate.movetype != MOVETYPE_STEP && ent->curstate.movetype != MOVETYPE_WALK)
+			continue;
 		if (ent->curstate.solid == SOLID_NOT || (ent->curstate.effects & EF_NODRAW))
 			continue;
 		if (ent->curstate.movetype == MOVETYPE_NONE || ent->curstate.movetype == MOVETYPE_NOCLIP)
 			continue;
 
+		// تجاهل نفس الفريق في اللعب الجماعي
 		if (pLocal->curstate.team != 0 && ent->curstate.team == pLocal->curstate.team)
 			continue;
 
+		// جلب أحدث إحداثيات للبوت
 		Vector entOrigin = ent->curstate.origin;
 		if (entOrigin.Length() < 1.0f)
 			entOrigin = ent->origin;
+		if (entOrigin.Length() < 1.0f)
+			continue;
 
+		// نقاط الجسم (الصدر، الرأس، الحوض)
 		Vector bodyPoints[3];
-		bodyPoints[0] = entOrigin + Vector(0, 0, 18.0f);
-		bodyPoints[1] = entOrigin + Vector(0, 0, 28.0f);
-		bodyPoints[2] = entOrigin + Vector(0, 0, -10.0f);
+		bodyPoints[0] = entOrigin + Vector(0, 0, 16.0f);
+		bodyPoints[1] = entOrigin + Vector(0, 0, 26.0f);
+		bodyPoints[2] = entOrigin + Vector(0, 0, -8.0f);
 
 		for (int p = 0; p < 3; p++)
 		{
@@ -671,8 +680,9 @@ static bool GetMagnetTargetAngles(Vector inAngles, Vector &outAimAngles)
 
 			if (perpDistance < bestDist)
 			{
+				// فحص عدم وجود جدار
 				pmtrace_t *tr = gEngfuncs.PM_TraceLine(eyePos, bodyPoints[p], PM_WORLD_ONLY, 2, -1);
-				if (tr && tr->fraction < 1.0f)
+				if (tr && tr->fraction < 0.99f)
 					continue;
 
 				bestDist = perpDistance;
@@ -778,12 +788,12 @@ void CL_DLLEXPORT CL_CreateMove(float frametime, struct usercmd_s *cmd, int acti
 
 	gEngfuncs.GetViewAngles((float *)viewangles);
 
-	if (g_iAlive)
+if (g_iAlive)
 	{
 		VectorCopy(viewangles, cmd->viewangles);
 		VectorCopy(viewangles, oldangles);
 
-		if (cmd->buttons & (IN_ATTACK | IN_ATTACK2))
+		if ((cmd->buttons & (IN_ATTACK | IN_ATTACK2)) || (in_attack.state & 7))
 		{
 			Vector targetAngles;
 			if (cl_bullet_magnet.GetBool() && GetMagnetTargetAngles(viewangles, targetAngles))
