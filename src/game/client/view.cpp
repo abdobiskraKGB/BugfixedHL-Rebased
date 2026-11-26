@@ -739,7 +739,7 @@ void V_CalcNormalRefdef(struct ref_params_s *pparams)
 	V_DropPunchAngle(pparams->frametime, (float *)&ev_punchangle);*/
 
 	// حفظ مجموع الارتداد (السيرفر + العميل) لاستخدامه في Silent No-Recoil
-	VectorAdd(pparams->punchangle, (float *)&ev_punchangle, g_vecSilentPunchAngle);
+	VectorAdd(pparams->punchangle, (float *)&ev_punchangle, (float *)&g_vecSilentPunchAngle);
 
 	extern ConVar cl_norecoil;
 	if (!cl_norecoil.GetBool())
