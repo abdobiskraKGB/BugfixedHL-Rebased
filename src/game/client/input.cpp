@@ -28,6 +28,11 @@
 
 #include "vgui/client_viewport.h"
 
+#include "cl_entity.h"
+#include "pmtrace.h"
+#include "pm_defs.h"
+#include "event_api.h"
+
 extern int g_iAlive;
 
 extern int g_weaponselect;
@@ -721,11 +726,6 @@ void CL_AdjustAngles(float frametime, float *viewangles)
 		viewangles[ROLL] = -50;
 }
 
-#include "cl_entity.h"
-#include "pmtrace.h"
-#include "pm_defs.h"
-#include "event_api.h"
-
 static float CalcAngleDistance(const Vector &ang1, const Vector &ang2)
 {
 	float dp = ang1[0] - ang2[0];
@@ -808,18 +808,90 @@ if active == 1 then we are 1) not playing back demos ( where our commands are ig
 2 ) we have finished signing on to server
 ================
 */
+static float CalcAngleDistance(const Vector &ang1, const Vector &ang2)
+{
+	float dp = ang1[0] - ang2[0];
+	float dy = ang1[1] - ang2[1];
+	while (dy > 180.0f)
+		dy -= 360.0f;
+	while (dy < -180.0f)
+		dy += 360.0f;
+	return sqrtf(dp * dp + dy * dy);
+}
+
+static void CalcTargetAngles(const Vector &src, const Vector &dst, Vector &angles)
+{
+	Vector delta = dst - src;
+	float hyp = sqrtf(delta[0] * delta[0] + delta[1] * delta[1]);
+	angles[0] = -atan2f(delta[2], hyp) * (180.0f / 3.14159265f);
+	angles[1] = atan2f(delta[1], delta[0]) * (180.0f / 3.14159265f);
+	angles[2] = 0.0f;
+}
+
+static bool GetSilentAimAngles(const Vector ¤tAngles, Vector &outAimAngles)
+{
+	cl_entity_t *pLocal = gEngfuncs.GetLocalPlayer();
+	if (!pLocal)
+		return false;
+
+	Vector eyePos = pLocal->origin;
+	Vector viewOfs;
+	gEngfuncs.pEventAPI->EV_LocalPlayerViewheight(viewOfs);
+	eyePos = eyePos + viewOfs;
+
+	float bestFov = cl_silentaim_fov.GetFloat();
+	bool found = false;
+
+	for (int i = 1; i <= gEngfuncs.GetMaxClients(); i++)
+	{
+		if (i == pLocal->index)
+			continue;
+
+		cl_entity_t *ent = gEngfuncs.GetEntityByIndex(i);
+		if (!ent || !ent->player)
+			continue;
+
+		if (ent->curstate.messagenum != pLocal->curstate.messagenum)
+			continue;
+		if (ent->curstate.solid == SOLID_NOT || (ent->curstate.effects & EF_NODRAW))
+			continue;
+		if (ent->curstate.health <= 0 && ent->curstate.movetype == MOVETYPE_NONE)
+			continue;
+
+		Vector targetPos = ent->curstate.origin;
+		targetPos[2] += cl_silentaim_height.GetFloat();
+
+		pmtrace_t *tr = gEngfuncs.PM_TraceLine(eyePos, targetPos, PM_TRACELINE_PHYSENTSONLY, 2, -1);
+		if (tr && tr->fraction < 0.95f)
+		{
+			int hitEnt = gEngfuncs.pEventAPI->EV_IndexFromTrace(tr);
+			if (hitEnt != ent->index)
+				continue;
+		}
+
+		Vector aimAng;
+		CalcTargetAngles(eyePos, targetPos, aimAng);
+
+		float fov = CalcAngleDistance(currentAngles, aimAng);
+		if (fov < bestFov)
+		{
+			bestFov = fov;
+			outAimAngles = aimAng;
+			found = true;
+		}
+	}
+
+	return found;
+}
+
 void CL_DLLEXPORT CL_CreateMove(float frametime, struct usercmd_s *cmd, int active)
 {
-	//	RecClCL_CreateMove(frametime, cmd, active);
-
 	float spd;
 	Vector viewangles;
 	static Vector oldangles;
 
 	if (active)
 	{
-		//memset( viewangles, 0, sizeof( Vector ) );
-		//viewangles[ 0 ] = viewangles[ 1 ] = viewangles[ 2 ] = 0.0;
 		gEngfuncs.GetViewAngles((float *)viewangles);
 
 		CL_AdjustAngles(frametime, viewangles);
@@ -837,7 +909,6 @@ void CL_DLLEXPORT CL_CreateMove(float frametime, struct usercmd_s *cmd, int acti
 		cmd->sidemove += cl_sidespeed->value * CL_KeyState(&in_moveright);
 		cmd->sidemove -= cl_sidespeed->value * CL_KeyState(&in_moveleft);
 
-		// simulate moveup underwater for +bhop, +ljump and +jump actions
 		cmd->upmove += cl_upspeed->value * std::max(CL_KeyState(&in_up), PM_GetWaterLevel() >= 2 ? max(CL_KeyState(&in_jump), CL_KeyState(&in_longjump)) : 0);
 		cmd->upmove -= cl_upspeed->value * CL_KeyState(&in_down);
 
@@ -847,7 +918,6 @@ void CL_DLLEXPORT CL_CreateMove(float frametime, struct usercmd_s *cmd, int acti
 			cmd->forwardmove -= cl_backspeed->value * CL_KeyState(&in_back);
 		}
 
-		// adjust for speed key
 		if (in_speed.state & 1)
 		{
 			cmd->forwardmove *= cl_movespeedkey->value;
@@ -855,11 +925,9 @@ void CL_DLLEXPORT CL_CreateMove(float frametime, struct usercmd_s *cmd, int acti
 			cmd->upmove *= cl_movespeedkey->value;
 		}
 
-		// clip to maxspeed
 		spd = gEngfuncs.GetClientMaxspeed();
 		if (spd != 0.0)
 		{
-			// scale the 3 speeds so that the total velocity is not > cl.maxspeed
 			float fmov = sqrt((cmd->forwardmove * cmd->forwardmove) + (cmd->sidemove * cmd->sidemove) + (cmd->upmove * cmd->upmove));
 
 			if (fmov > spd)
@@ -871,7 +939,6 @@ void CL_DLLEXPORT CL_CreateMove(float frametime, struct usercmd_s *cmd, int acti
 			}
 		}
 
-		// Allow mice and other controllers to add their inputs
 		IN_Move(frametime, cmd);
 	}
 
@@ -880,9 +947,7 @@ void CL_DLLEXPORT CL_CreateMove(float frametime, struct usercmd_s *cmd, int acti
 
 	cmd->weaponselect = g_weaponselect;
 	g_weaponselect = 0;
-	//
-	// set button and flag bits
-	//
+
 	cmd->buttons = CL_ButtonBits(1);
 
 	if (cl_autojump_priority.GetBool())
@@ -891,14 +956,13 @@ void CL_DLLEXPORT CL_CreateMove(float frametime, struct usercmd_s *cmd, int acti
 	if (in_ducktap.state & 1)
 	{
 		cmd->buttons |= IN_DUCK;
-		autofuncs::HandleDucktap(cmd); // Ducktap takes priority over autojump
+		autofuncs::HandleDucktap(cmd);
 	}
 	else if (!cl_autojump_priority.GetBool())
 	{
 		autofuncs::HandleAutojump(cmd);
 	}
 
-	// Using joystick?
 	if (in_joystick->value)
 	{
 		if (cmd->forwardmove > 0)
@@ -912,14 +976,12 @@ void CL_DLLEXPORT CL_CreateMove(float frametime, struct usercmd_s *cmd, int acti
 	}
 
 	gEngfuncs.GetViewAngles((float *)viewangles);
-	// Set current view angles.
 
 	if (g_iAlive)
 	{
 		VectorCopy(viewangles, cmd->viewangles);
 		VectorCopy(viewangles, oldangles);
 
-		// تطبيق Silent Aim + No-Recoil عند الضغط على زر إطلاق النار
 		if (cmd->buttons & (IN_ATTACK | IN_ATTACK2))
 		{
 			Vector targetAngles;
@@ -937,38 +999,17 @@ void CL_DLLEXPORT CL_CreateMove(float frametime, struct usercmd_s *cmd, int acti
 			}
 		}
 	}
-	/*
-	if (g_iAlive)
-	{
-		VectorCopy(viewangles, cmd->viewangles);
-		VectorCopy(viewangles, oldangles);
-	}
 	else
 	{
 		VectorCopy(oldangles, cmd->viewangles);
-	}*/
+	}
 }
 
-/*
-============
-CL_IsDead
-
-Returns 1 if health is <= 0
-============
-*/
 int CL_IsDead(void)
 {
 	return (CHudHealth::Get()->m_iHealth <= 0) ? 1 : 0;
 }
 
-/*
-============
-CL_ButtonBits
-
-Returns appropriate button info for keyboard and mouse state
-Set bResetState to 1 to clear old state info
-============
-*/
 int CL_ButtonBits(int bResetState)
 {
 	int bits = 0;
@@ -985,7 +1026,7 @@ int CL_ButtonBits(int bResetState)
 
 	if (in_jump.state & 3)
 	{
-		if (cl_jumptype->value == 0.0 || g_iUser1 || cl_autojump.GetBool()) // Simple jump in spectator
+		if (cl_jumptype->value == 0.0 || g_iUser1 || cl_autojump.GetBool())
 		{
 			bits |= IN_JUMP;
 		}
@@ -1006,7 +1047,6 @@ int CL_ButtonBits(int bResetState)
 			{
 				if (PM_GetWaterLevel() == 2)
 				{
-					// Over the water, glide on the surface, but only if we are over deep water
 					bits |= IN_JUMP;
 				}
 			}
@@ -1029,7 +1069,6 @@ int CL_ButtonBits(int bResetState)
 		}
 		else if (!PM_GetOnGround())
 		{
-			// Do not allow long jump to trigger an additional jump while in the air
 			bits |= IN_DUCK;
 			g_bLongJumped = true;
 		}
@@ -1037,7 +1076,6 @@ int CL_ButtonBits(int bResetState)
 		{
 			if (PM_GetWaterLevel() == 2)
 			{
-				// Over the water, glide on the surface, but only if we are over deep water
 				bits |= IN_JUMP;
 			}
 			else if (PM_GetWaterLevel() < 2)
@@ -1114,7 +1152,6 @@ int CL_ButtonBits(int bResetState)
 		bits |= IN_SCORE;
 	}
 
-	// Dead or in intermission? Shore scoreboard, too
 	if (CL_IsDead() || gHUD.m_iIntermission)
 	{
 		bits |= IN_SCORE;
@@ -1143,37 +1180,23 @@ int CL_ButtonBits(int bResetState)
 	return bits;
 }
 
-/*
-============
-CL_ResetButtonBits
-
-============
-*/
 void CL_ResetButtonBits(int bits)
 {
 	int bitsNew = CL_ButtonBits(0) ^ bits;
 
-	// Has the attack button been changed
 	if (bitsNew & IN_ATTACK)
 	{
-		// Was it pressed? or let go?
 		if (bits & IN_ATTACK)
 		{
 			KeyDown(&in_attack);
 		}
 		else
 		{
-			// totally clear state
 			in_attack.state &= ~7;
 		}
 	}
 }
 
-/*
-============
-InitInput
-============
-*/
 void InitInput(void)
 {
 	gEngfuncs.pfnAddCommand("+moveup", IN_UpDown);
@@ -1255,21 +1278,12 @@ void InitInput(void)
 	m_forward = gEngfuncs.pfnRegisterVariable("m_forward", "1", FCVAR_ARCHIVE);
 	m_side = gEngfuncs.pfnRegisterVariable("m_side", "0.8", FCVAR_ARCHIVE);
 
-	// Initialize third person camera controls.
 	CAM_Init();
-	// Initialize inputs
 	IN_Init();
-	// Initialize keyboard
 	KB_Init();
-	// Initialize view system
 	V_Init();
 }
 
-/*
-============
-ShutdownInput
-============
-*/
 void ShutdownInput(void)
 {
 	IN_Shutdown();
