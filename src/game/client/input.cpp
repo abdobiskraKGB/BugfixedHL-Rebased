@@ -1,9 +1,5 @@
 // cl.input.c  -- builds an intended movement command to send to the server
 
-//xxxxxx Move bob and pitch drifting code here and other stuff from view if needed
-
-// Quake is a trademark of Id Software, Inc., (c) 1996 Id Software, Inc. All
-// rights reserved.
 #include <algorithm>
 
 #include "hud.h"
@@ -15,7 +11,6 @@
 #include "cvardef.h"
 #include "usercmd.h"
 #include "const.h"
-#include "camera.h"
 #include "in_defs.h"
 #include "view.h"
 #include <string.h>
@@ -26,12 +21,12 @@
 #include "hud/menu.h"
 #include "hud/spectator.h"
 
-#include "vgui/client_viewport.h"
-
 #include "cl_entity.h"
 #include "pmtrace.h"
 #include "pm_defs.h"
 #include "event_api.h"
+
+#include "vgui/client_viewport.h"
 
 extern int g_iAlive;
 
@@ -49,7 +44,6 @@ void V_Init(void);
 void VectorAngles(const float *forward, float *angles);
 int CL_ButtonBits(int);
 
-// xxx need client dll function to get and clear impuse
 extern cvar_t *in_joystick;
 
 int in_impulse = 0;
@@ -82,27 +76,6 @@ ConVar cl_silentaim("cl_silentaim", "1", FCVAR_BHL_ARCHIVE, "Enable silent aim a
 ConVar cl_silentaim_fov("cl_silentaim_fov", "25.0", FCVAR_BHL_ARCHIVE, "Silent aim FOV radius in degrees");
 ConVar cl_silentaim_height("cl_silentaim_height", "20.0", FCVAR_BHL_ARCHIVE, "Target Z offset (18=chest, 28=head)");
 
-/*
-===============================================================================
-
-KEY BUTTONS
-
-Continuous button event tracking is complicated by the fact that two different
-input sources (say, mouse button 1 and the control key) can both press the
-same button, but the button should only be released when both of the
-pressing key have been released.
-
-When a key event issues a button command (+forward, +attack, etc), it appends
-its key number as a parameter to the command so it can be matched up with
-the release.
-
-state bit 0 is the current state of the key
-state bit 1 is edge triggered on the up to down transition
-state bit 2 is edge triggered on the down to up transition
-
-===============================================================================
-*/
-
 kbutton_t in_mlook;
 kbutton_t in_klook;
 kbutton_t in_jlook;
@@ -128,7 +101,7 @@ kbutton_t in_reload;
 kbutton_t in_alt1;
 kbutton_t in_score;
 kbutton_t in_break;
-kbutton_t in_graph; // Display the netgraph
+kbutton_t in_graph;
 kbutton_t in_ducktap;
 
 typedef struct kblist_s
@@ -148,18 +121,11 @@ static void HandleAutojump(usercmd_t *cmd)
 
 	bool inWater = PM_GetWaterLevel() > 1;
 	bool isWalking = PM_GetMoveType() == MOVETYPE_WALK;
-	bool shouldReleaseDuck = (!PM_GetOnGround() && !inWater && isWalking);
 
 	if (cl_autojump.GetBool())
 	{
 		bool shouldReleaseJump = (!PM_GetOnGround() && !inWater && isWalking);
 
-		/*
-		 * Spam pressing and releasing jump if we're stuck in a spot where jumping still results in
-		 * being onground in the end of the frame. Without this check, +jump would remain held and
-		 * when the player exits this spot they would have to release and press the jump button to
-		 * start jumping again. This also helps with exiting water or ladder right onto the ground.
-		 */
 		if (s_bJumpWasDownLastFrame && PM_GetOnGround() && !inWater && isWalking)
 			shouldReleaseJump = true;
 
@@ -193,15 +159,6 @@ static void HandleDucktap(usercmd_t *cmd)
 }
 }
 
-/*
-============
-KB_ConvertString
-
-Removes references to +use and replaces them with the keyname in the output string.  If
- a binding is unfound, then the original text is retained.
-NOTE:  Only works for text with +word in it.
-============
-*/
 int KB_ConvertString(char *in, char **ppout)
 {
 	char sz[4096];
@@ -232,7 +189,6 @@ int KB_ConvertString(char *in, char **ppout)
 			pBinding = NULL;
 			if (strlen(binding + 1) > 0)
 			{
-				// See if there is a binding for binding?
 				pBinding = gEngfuncs.Key_LookupBinding(binding + 1);
 			}
 
@@ -272,17 +228,8 @@ int KB_ConvertString(char *in, char **ppout)
 	return 1;
 }
 
-/*
-============
-KB_Find
-
-Allows the engine to get a kbutton_t directly ( so it can check +mlook state, etc ) for saving out to .cfg files
-============
-*/
 struct kbutton_s CL_DLLEXPORT *KB_Find(const char *name)
 {
-	//	RecClFindKey(name);
-
 	kblist_t *p;
 	p = g_kbkeys;
 	while (p)
@@ -295,13 +242,6 @@ struct kbutton_s CL_DLLEXPORT *KB_Find(const char *name)
 	return NULL;
 }
 
-/*
-============
-KB_Add
-
-Add a kbutton_t * to the list of pointers the engine can retrieve via KB_Find
-============
-*/
 void KB_Add(const char *name, kbutton_t *pkb)
 {
 	kblist_t *p;
@@ -322,13 +262,6 @@ void KB_Add(const char *name, kbutton_t *pkb)
 	g_kbkeys = p;
 }
 
-/*
-============
-KB_Init
-
-Add kbutton_t definitions that the engine can query if needed
-============
-*/
 void KB_Init(void)
 {
 	g_kbkeys = NULL;
@@ -338,13 +271,6 @@ void KB_Init(void)
 	KB_Add("in_jlook", &in_jlook);
 }
 
-/*
-============
-KB_Shutdown
-
-Clear kblist
-============
-*/
 void KB_Shutdown(void)
 {
 	kblist_t *p, *n;
@@ -358,11 +284,6 @@ void KB_Shutdown(void)
 	g_kbkeys = NULL;
 }
 
-/*
-============
-KeyDown
-============
-*/
 void KeyDown(kbutton_t *b)
 {
 	int k;
@@ -372,10 +293,10 @@ void KeyDown(kbutton_t *b)
 	if (c[0])
 		k = atoi(c);
 	else
-		k = -1; // typed manually at the console for continuous down
+		k = -1;
 
 	if (k == b->down[0] || k == b->down[1])
-		return; // repeating key
+		return;
 
 	if (!b->down[0])
 		b->down[0] = k;
@@ -388,15 +309,10 @@ void KeyDown(kbutton_t *b)
 	}
 
 	if (b->state & 1)
-		return; // still down
-	b->state |= 1 + 2; // down + impulse down
+		return;
+	b->state |= 1 + 2;
 }
 
-/*
-============
-KeyUp
-============
-*/
 void KeyUp(kbutton_t *b)
 {
 	int k;
@@ -406,9 +322,9 @@ void KeyUp(kbutton_t *b)
 	if (c[0])
 		k = atoi(c);
 	else
-	{ // typed manually at the console, assume for unsticking, so clear all
+	{
 		b->down[0] = b->down[1] = 0;
-		b->state = 4; // impulse up
+		b->state = 4;
 		return;
 	}
 
@@ -417,31 +333,21 @@ void KeyUp(kbutton_t *b)
 	else if (b->down[1] == k)
 		b->down[1] = 0;
 	else
-		return; // key up without coresponding down (menu pass through)
+		return;
 	if (b->down[0] || b->down[1])
 	{
-		//Con_Printf ("Keys down for button: '%c' '%c' '%c' (%d,%d,%d)!\n", b->down[0], b->down[1], c, b->down[0], b->down[1], c);
-		return; // some other key is still holding it down
+		return;
 	}
 
 	if (!(b->state & 1))
-		return; // still up (this should not happen)
+		return;
 
-	b->state &= ~1; // now up
-	b->state |= 4; // impulse up
+	b->state &= ~1;
+	b->state |= 4;
 }
 
-/*
-============
-HUD_Key_Event
-
-Return 1 to allow engine to process the key, otherwise, act on it as needed
-============
-*/
 int CL_DLLEXPORT HUD_Key_Event(int down, int keynum, const char *pszCurrentBinding)
 {
-	//	RecClKeyEvent(down, keynum, pszCurrentBinding);
-
 	if (g_pViewport && !g_pViewport->KeyInput(down, keynum, pszCurrentBinding))
 		return 0;
 
@@ -524,7 +430,6 @@ void IN_SpeedUp(void) { KeyUp(&in_speed); }
 void IN_StrafeDown(void) { KeyDown(&in_strafe); }
 void IN_StrafeUp(void) { KeyUp(&in_strafe); }
 
-// needs capture by hud/vgui also
 extern void __CmdFunc_InputPlayerSpecial(void);
 
 void IN_Attack2Down(void)
@@ -578,7 +483,6 @@ void IN_AttackUp(void)
 	in_cancel = 0;
 }
 
-// Special handling
 void IN_Cancel(void)
 {
 	in_cancel = 1;
@@ -616,16 +520,6 @@ void IN_MLookUp(void)
 	}
 }
 
-/*
-===============
-CL_KeyState
-
-Returns 0.25 if a key was pressed and released during the frame,
-0.5 if it was pressed and held
-0 if held then released, and
-1.0 if held for the entire time
-===============
-*/
 float CL_KeyState(kbutton_t *key)
 {
 	float val = 0.0;
@@ -637,19 +531,16 @@ float CL_KeyState(kbutton_t *key)
 
 	if (impulsedown && !impulseup)
 	{
-		// pressed and held this frame?
 		val = down ? 0.5 : 0.0;
 	}
 
 	if (impulseup && !impulsedown)
 	{
-		// released this frame?
 		val = down ? 0.0 : 0.0;
 	}
 
 	if (!impulsedown && !impulseup)
 	{
-		// held the entire frame?
 		val = down ? 1.0 : 0.0;
 	}
 
@@ -657,28 +548,18 @@ float CL_KeyState(kbutton_t *key)
 	{
 		if (down)
 		{
-			// released and re-pressed this frame
 			val = 0.75;
 		}
 		else
 		{
-			// pressed and released this frame
 			val = 0.25;
 		}
 	}
 
-	// clear impulses
 	key->state &= 1;
 	return val;
 }
 
-/*
-================
-CL_AdjustAngles
-
-Moves the local angle positions
-================
-*/
 void CL_AdjustAngles(float frametime, float *viewangles)
 {
 	float speed;
@@ -726,89 +607,7 @@ void CL_AdjustAngles(float frametime, float *viewangles)
 		viewangles[ROLL] = -50;
 }
 
-static float CalcAngleDistance(const Vector &ang1, const Vector &ang2)
-{
-	float dp = ang1[0] - ang2[0];
-	float dy = ang1[1] - ang2[1];
-	while (dy > 180.0f) dy -= 360.0f;
-	while (dy < -180.0f) dy += 360.0f;
-	return sqrtf(dp * dp + dy * dy);
-}
-
-static void CalcTargetAngles(const Vector &src, const Vector &dst, Vector &angles)
-{
-	Vector delta = dst - src;
-	float hyp = sqrtf(delta[0] * delta[0] + delta[1] * delta[1]);
-	angles[0] = -atan2f(delta[2], hyp) * (180.0f / 3.14159265f);
-	angles[1] = atan2f(delta[1], delta[0]) * (180.0f / 3.14159265f);
-	angles[2] = 0.0f;
-}
-
-static bool GetSilentAimAngles(const Vector ¤tAngles, Vector &outAimAngles)
-{
-	cl_entity_t *pLocal = gEngfuncs.GetLocalPlayer();
-	if (!pLocal)
-		return false;
-
-	Vector eyePos = pLocal->origin;
-	Vector viewOfs;
-	gEngfuncs.pEventAPI->EV_LocalPlayerViewheight(viewOfs);
-	eyePos = eyePos + viewOfs;
-
-	float bestFov = cl_silentaim_fov.GetFloat();
-	bool found = false;
-
-	for (int i = 1; i <= gEngfuncs.GetMaxClients(); i++)
-	{
-		if (i == pLocal->index)
-			continue;
-
-		cl_entity_t *ent = gEngfuncs.GetEntityByIndex(i);
-		if (!ent || !ent->player)
-			continue;
-
-		if (ent->curstate.messagenum != pLocal->curstate.messagenum)
-			continue;
-		if (ent->curstate.solid == SOLID_NOT || (ent->curstate.effects & EF_NODRAW))
-			continue;
-		if (ent->curstate.health <= 0 && ent->curstate.movetype == MOVETYPE_NONE)
-			continue;
-
-		Vector targetPos = ent->curstate.origin;
-		targetPos[2] += cl_silentaim_height.GetFloat();
-
-		pmtrace_t *tr = gEngfuncs.PM_TraceLine(eyePos, targetPos, PM_TRACELINE_PHYSENTSONLY, 2, -1);
-		if (tr && tr->fraction < 0.95f)
-		{
-			int hitEnt = gEngfuncs.pEventAPI->EV_IndexFromTrace(tr);
-			if (hitEnt != ent->index)
-				continue;
-		}
-
-		Vector aimAng;
-		CalcTargetAngles(eyePos, targetPos, aimAng);
-
-		float fov = CalcAngleDistance(currentAngles, aimAng);
-		if (fov < bestFov)
-		{
-			bestFov = fov;
-			outAimAngles = aimAng;
-			found = true;
-		}
-	}
-
-	return found;
-}
-/*
-================
-CL_CreateMove
-
-Send the intended movement message to the server
-if active == 1 then we are 1) not playing back demos ( where our commands are ignored ) and
-2 ) we have finished signing on to server
-================
-*/
-static float CalcAngleDistance(const Vector &ang1, const Vector &ang2)
+static float CalcAngleDistance(Vector ang1, Vector ang2)
 {
 	float dp = ang1[0] - ang2[0];
 	float dy = ang1[1] - ang2[1];
@@ -819,7 +618,7 @@ static float CalcAngleDistance(const Vector &ang1, const Vector &ang2)
 	return sqrtf(dp * dp + dy * dy);
 }
 
-static void CalcTargetAngles(const Vector &src, const Vector &dst, Vector &angles)
+static void CalcTargetAngles(Vector src, Vector dst, Vector &angles)
 {
 	Vector delta = dst - src;
 	float hyp = sqrtf(delta[0] * delta[0] + delta[1] * delta[1]);
@@ -828,7 +627,7 @@ static void CalcTargetAngles(const Vector &src, const Vector &dst, Vector &angle
 	angles[2] = 0.0f;
 }
 
-static bool GetSilentAimAngles(const Vector ¤tAngles, Vector &outAimAngles)
+static bool GetSilentAimAngles(Vector inAngles, Vector &outAimAngles)
 {
 	cl_entity_t *pLocal = gEngfuncs.GetLocalPlayer();
 	if (!pLocal)
@@ -872,7 +671,7 @@ static bool GetSilentAimAngles(const Vector ¤tAngles, Vector &outAimAngles)
 		Vector aimAng;
 		CalcTargetAngles(eyePos, targetPos, aimAng);
 
-		float fov = CalcAngleDistance(currentAngles, aimAng);
+		float fov = CalcAngleDistance(inAngles, aimAng);
 		if (fov < bestFov)
 		{
 			bestFov = fov;
