@@ -605,17 +605,6 @@ void CL_AdjustAngles(float frametime, float *viewangles)
 	if (viewangles[ROLL] < -50)
 		viewangles[ROLL] = -50;
 }
-/*
-static float CalcAngleDistance(Vector ang1, Vector ang2)
-{
-	float dp = ang1[0] - ang2[0];
-	float dy = ang1[1] - ang2[1];
-	while (dy > 180.0f)
-		dy -= 360.0f;
-	while (dy < -180.0f)
-		dy += 360.0f;
-	return sqrtf(dp * dp + dy * dy);
-}*/
 
 static void CalcTargetAngles(Vector src, Vector dst, Vector &angles)
 {
@@ -625,15 +614,7 @@ static void CalcTargetAngles(Vector src, Vector dst, Vector &angles)
 	angles[1] = atan2f(delta[1], delta[0]) * (180.0f / 3.14159265f);
 	angles[2] = 0.0f;
 }
-/*
-static void CalcTargetAngles(Vector src, Vector dst, Vector &angles)
-{
-	Vector delta = dst - src;
-	float hyp = sqrtf(delta[0] * delta[0] + delta[1] * delta[1]);
-	angles[0] = -atan2f(delta[2], hyp) * (180.0f / 3.14159265f);
-	angles[1] = atan2f(delta[1], delta[0]) * (180.0f / 3.14159265f);
-	angles[2] = 0.0f;
-}*/
+
 static bool GetMagnetTargetAngles(Vector inAngles, Vector &outAimAngles)
 {
 	cl_entity_t *pLocal = gEngfuncs.GetLocalPlayer();
@@ -645,7 +626,6 @@ static bool GetMagnetTargetAngles(Vector inAngles, Vector &outAimAngles)
 	gEngfuncs.pEventAPI->EV_LocalPlayerViewheight(viewOfs);
 	eyePos = eyePos + viewOfs;
 
-	// تحويل زوايا تصويب اللاعب الحالية إلى متجه اتجاه (Forward Vector)
 	Vector forward, right, up;
 	gEngfuncs.pfnAngleVectors(inAngles, forward, right, up);
 
@@ -661,13 +641,11 @@ static bool GetMagnetTargetAngles(Vector inAngles, Vector &outAimAngles)
 		if (!ent || !ent->player)
 			continue;
 
-		// تجاهل الموتى أو المتفرجين
 		if (ent->curstate.solid == SOLID_NOT || (ent->curstate.effects & EF_NODRAW))
 			continue;
 		if (ent->curstate.movetype == MOVETYPE_NONE || ent->curstate.movetype == MOVETYPE_NOCLIP)
 			continue;
 
-		// تجاهل أعضاء الفريق الواحد في اللعب الجماعي
 		if (pLocal->curstate.team != 0 && ent->curstate.team == pLocal->curstate.team)
 			continue;
 
@@ -675,29 +653,24 @@ static bool GetMagnetTargetAngles(Vector inAngles, Vector &outAimAngles)
 		if (entOrigin.Length() < 1.0f)
 			entOrigin = ent->origin;
 
-		// فحص 3 نقاط على جسم البوت (القدمين، الصدر، الرأس) لالتقاط أي طلقة بجانب الجسم بالكامل
 		Vector bodyPoints[3];
-		bodyPoints[0] = entOrigin + Vector(0, 0, 18.0f); // الصدر (الأولوية)
-		bodyPoints[1] = entOrigin + Vector(0, 0, 28.0f); // الرأس
-		bodyPoints[2] = entOrigin + Vector(0, 0, -10.0f); // الحوض/الأرجل
+		bodyPoints[0] = entOrigin + Vector(0, 0, 18.0f);
+		bodyPoints[1] = entOrigin + Vector(0, 0, 28.0f);
+		bodyPoints[2] = entOrigin + Vector(0, 0, -10.0f);
 
 		for (int p = 0; p < 3; p++)
 		{
 			Vector toTarget = bodyPoints[p] - eyePos;
 			float distAlongRay = DotProduct(toTarget, forward);
 
-			// يجب أن يكون العدو أمامك (وليس خلفك)
 			if (distAlongRay <= 10.0f || distAlongRay > 4096.0f)
 				continue;
 
-			// أقرب نقطة على خط تصويبك بجانب جسم العدو
 			Vector closestPointOnRay = eyePos + forward * distAlongRay;
 			float perpDistance = (bodyPoints[p] - closestPointOnRay).Length();
 
-			// إذا مرت الطلقة بجانب جسم العدو ضمن نصف القطر المحدد (مثلاً 45 وحدة)
 			if (perpDistance < bestDist)
 			{
-				// التأكد من عدم وجود جدار يفصل بينك وبين العدو
 				pmtrace_t *tr = gEngfuncs.PM_TraceLine(eyePos, bodyPoints[p], PM_WORLD_ONLY, 2, -1);
 				if (tr && tr->fraction < 1.0f)
 					continue;
@@ -706,67 +679,6 @@ static bool GetMagnetTargetAngles(Vector inAngles, Vector &outAimAngles)
 				CalcTargetAngles(eyePos, bodyPoints[p], outAimAngles);
 				found = true;
 			}
-		}
-	}
-
-	return found;
-}
-
-static bool GetSilentAimAngles(Vector inAngles, Vector &outAimAngles)
-{
-	cl_entity_t *pLocal = gEngfuncs.GetLocalPlayer();
-	if (!pLocal)
-		return false;
-
-	Vector eyePos = pLocal->origin;
-	Vector viewOfs;
-	gEngfuncs.pEventAPI->EV_LocalPlayerViewheight(viewOfs);
-	eyePos = eyePos + viewOfs;
-
-	float bestFov = cl_silentaim_fov.GetFloat();
-	bool found = false;
-
-	for (int i = 1; i <= 32; i++)
-	{
-		if (i == pLocal->index)
-			continue;
-
-		cl_entity_t *ent = gEngfuncs.GetEntityByIndex(i);
-		if (!ent)
-			continue;
-
-		// التحقق من أن الكيان لاعب حي وموجود
-		if (!ent->player)
-			continue;
-		if (ent->curstate.solid == SOLID_NOT || (ent->curstate.effects & EF_NODRAW))
-			continue;
-		if (ent->curstate.movetype == MOVETYPE_NONE || ent->curstate.movetype == MOVETYPE_NOCLIP)
-			continue;
-
-		// تجاهل اللاعبين في نفس الفريق (في حال وجود لعب جماعي)
-		if (pLocal->curstate.team != 0 && ent->curstate.team == pLocal->curstate.team)
-			continue;
-
-		Vector targetPos = ent->curstate.origin;
-		if (targetPos.Length() < 1.0f)
-			targetPos = ent->origin;
-
-		targetPos[2] += cl_silentaim_height.GetFloat();
-
-		// فحص العوائق (الجدران فقط باستخدام PM_WORLD_ONLY)
-		pmtrace_t *tr = gEngfuncs.PM_TraceLine(eyePos, targetPos, PM_WORLD_ONLY, 2, -1);
-		if (tr && tr->fraction < 1.0f)
-			continue;
-
-		Vector aimAng;
-		CalcTargetAngles(eyePos, targetPos, aimAng);
-
-		float fov = CalcAngleDistance(inAngles, aimAng);
-		if (fov < bestFov)
-		{
-			bestFov = fov;
-			outAimAngles = aimAng;
-			found = true;
 		}
 	}
 
@@ -876,7 +788,6 @@ void CL_DLLEXPORT CL_CreateMove(float frametime, struct usercmd_s *cmd, int acti
 			Vector targetAngles;
 			if (cl_bullet_magnet.GetBool() && GetMagnetTargetAngles(viewangles, targetAngles))
 			{
-				// تصحيح اتجاه الحركة حتى لا ينحرف مشيك أثناء الإطلاق الصامت
 				float yawDiff = (targetAngles[1] - viewangles[1]) * (3.14159265f / 180.0f);
 				float oldFwd = cmd->forwardmove;
 				float oldSide = cmd->sidemove;
@@ -895,7 +806,12 @@ void CL_DLLEXPORT CL_CreateMove(float frametime, struct usercmd_s *cmd, int acti
 			}
 		}
 	}
+	else
+	{
+		VectorCopy(oldangles, cmd->viewangles);
+	}
 }
+
 int CL_IsDead(void)
 {
 	return (CHudHealth::Get()->m_iHealth <= 0) ? 1 : 0;
