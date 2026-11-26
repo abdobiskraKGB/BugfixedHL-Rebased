@@ -74,7 +74,7 @@ ConVar cl_autojump("cl_autojump", "0", FCVAR_BHL_ARCHIVE, "Jump automatically wh
 ConVar cl_autojump_priority("cl_autojump_priority", "0", FCVAR_BHL_ARCHIVE, "Autojump takes priority over ducktap");
 ConVar cl_norecoil("cl_norecoil", "1", FCVAR_BHL_ARCHIVE, "Silent no-recoil compensation");
 ConVar cl_silentaim("cl_silentaim", "1", FCVAR_BHL_ARCHIVE, "Enable silent aim assist against bots");
-ConVar cl_silentaim_fov("cl_silentaim_fov", "15.0", FCVAR_BHL_ARCHIVE, "Silent aim FOV radius in degrees");
+ConVar cl_silentaim_fov("cl_silentaim_fov", "25.0", FCVAR_BHL_ARCHIVE, "Silent aim FOV radius in degrees");
 ConVar cl_silentaim_height("cl_silentaim_height", "20.0", FCVAR_BHL_ARCHIVE, "Target Z offset (18=chest, 28=head)");
 
 /*
@@ -750,7 +750,6 @@ static bool GetSilentAimAngles(const Vector ¤tAngles, Vector &outAimAngles)
 	if (!pLocal)
 		return false;
 
-	// حساب موقع عين اللاعب
 	Vector eyePos = pLocal->origin;
 	Vector viewOfs;
 	gEngfuncs.pEventAPI->EV_LocalPlayerViewheight(viewOfs);
@@ -765,23 +764,26 @@ static bool GetSilentAimAngles(const Vector ¤tAngles, Vector &outAimAngles)
 			continue;
 
 		cl_entity_t *ent = gEngfuncs.GetEntityByIndex(i);
-		if (!ent || !ent->player || ent->curstate.messagenum != pLocal->curstate.messagenum)
+		if (!ent || !ent->player)
 			continue;
 
-		// تجاهل اللاعبين الموتى أو المتفرجين
-		if (ent->curstate.solid == SOLID_NOT || ent->curstate.effects & EF_NODRAW)
+		if (ent->curstate.messagenum != pLocal->curstate.messagenum)
+			continue;
+		if (ent->curstate.solid == SOLID_NOT || (ent->curstate.effects & EF_NODRAW))
+			continue;
+		if (ent->curstate.health <= 0 && ent->curstate.movetype == MOVETYPE_NONE)
 			continue;
 
-		// نقطة الهدف (منتصف الجسم / الصدر أو الرأس)
-		Vector targetPos = ent->origin;
+		Vector targetPos = ent->curstate.origin;
 		targetPos[2] += cl_silentaim_height.GetFloat();
 
-		// فحص عدم وجود جدار يفصل بينك وبين البوت
-		pmtrace_t tr;
-		gEngfuncs.pEventAPI->EV_SetTraceHull(2);
-		gEngfuncs.pEventAPI->EV_PlayerTrace(eyePos, targetPos, PM_GLASS_IGNORE | PM_STUDIO_BOX, -1, &tr);
-		if (tr.fraction < 1.0f && tr.ent != ent->index)
-			continue;
+		pmtrace_t *tr = gEngfuncs.PM_TraceLine(eyePos, targetPos, PM_TRACELINE_PHYSENTSONLY, 2, -1);
+		if (tr && tr->fraction < 0.95f)
+		{
+			int hitEnt = gEngfuncs.pEventAPI->EV_IndexFromTrace(tr);
+			if (hitEnt != ent->index)
+				continue;
+		}
 
 		Vector aimAng;
 		CalcTargetAngles(eyePos, targetPos, aimAng);
