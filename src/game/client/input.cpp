@@ -72,9 +72,8 @@ cvar_t *cl_jumptype;
 ConVar cl_autojump("cl_autojump", "0", FCVAR_BHL_ARCHIVE, "Jump automatically when ground is hit");
 ConVar cl_autojump_priority("cl_autojump_priority", "0", FCVAR_BHL_ARCHIVE, "Autojump takes priority over ducktap");
 ConVar cl_norecoil("cl_norecoil", "1", FCVAR_BHL_ARCHIVE, "Silent no-recoil compensation");
-ConVar cl_silentaim("cl_silentaim", "1", FCVAR_BHL_ARCHIVE, "Enable silent aim assist against bots");
-ConVar cl_silentaim_fov("cl_silentaim_fov", "25.0", FCVAR_BHL_ARCHIVE, "Silent aim FOV radius in degrees");
-ConVar cl_silentaim_height("cl_silentaim_height", "20.0", FCVAR_BHL_ARCHIVE, "Target Z offset (18=chest, 28=head)");
+ConVar cl_bullet_magnet("cl_bullet_magnet", "1", FCVAR_BHL_ARCHIVE, "Enable client-side silent bullet magnetism");
+ConVar cl_magnet_radius("cl_magnet_radius", "45.0", FCVAR_BHL_ARCHIVE, "Hitbox expansion radius in game units around enemy body");
 
 kbutton_t in_mlook;
 kbutton_t in_klook;
@@ -606,7 +605,7 @@ void CL_AdjustAngles(float frametime, float *viewangles)
 	if (viewangles[ROLL] < -50)
 		viewangles[ROLL] = -50;
 }
-
+/*
 static float CalcAngleDistance(Vector ang1, Vector ang2)
 {
 	float dp = ang1[0] - ang2[0];
@@ -616,7 +615,7 @@ static float CalcAngleDistance(Vector ang1, Vector ang2)
 	while (dy < -180.0f)
 		dy += 360.0f;
 	return sqrtf(dp * dp + dy * dy);
-}
+}*/
 
 static void CalcTargetAngles(Vector src, Vector dst, Vector &angles)
 {
@@ -625,6 +624,92 @@ static void CalcTargetAngles(Vector src, Vector dst, Vector &angles)
 	angles[0] = -atan2f(delta[2], hyp) * (180.0f / 3.14159265f);
 	angles[1] = atan2f(delta[1], delta[0]) * (180.0f / 3.14159265f);
 	angles[2] = 0.0f;
+}
+/*
+static void CalcTargetAngles(Vector src, Vector dst, Vector &angles)
+{
+	Vector delta = dst - src;
+	float hyp = sqrtf(delta[0] * delta[0] + delta[1] * delta[1]);
+	angles[0] = -atan2f(delta[2], hyp) * (180.0f / 3.14159265f);
+	angles[1] = atan2f(delta[1], delta[0]) * (180.0f / 3.14159265f);
+	angles[2] = 0.0f;
+}*/
+static bool GetMagnetTargetAngles(Vector inAngles, Vector &outAimAngles)
+{
+	cl_entity_t *pLocal = gEngfuncs.GetLocalPlayer();
+	if (!pLocal)
+		return false;
+
+	Vector eyePos = pLocal->origin;
+	Vector viewOfs;
+	gEngfuncs.pEventAPI->EV_LocalPlayerViewheight(viewOfs);
+	eyePos = eyePos + viewOfs;
+
+	// تحويل زوايا تصويب اللاعب الحالية إلى متجه اتجاه (Forward Vector)
+	Vector forward, right, up;
+	gEngfuncs.pfnAngleVectors(inAngles, forward, right, up);
+
+	float bestDist = cl_magnet_radius.GetFloat();
+	bool found = false;
+
+	for (int i = 1; i <= 32; i++)
+	{
+		if (i == pLocal->index)
+			continue;
+
+		cl_entity_t *ent = gEngfuncs.GetEntityByIndex(i);
+		if (!ent || !ent->player)
+			continue;
+
+		// تجاهل الموتى أو المتفرجين
+		if (ent->curstate.solid == SOLID_NOT || (ent->curstate.effects & EF_NODRAW))
+			continue;
+		if (ent->curstate.movetype == MOVETYPE_NONE || ent->curstate.movetype == MOVETYPE_NOCLIP)
+			continue;
+
+		// تجاهل أعضاء الفريق الواحد في اللعب الجماعي
+		if (pLocal->curstate.team != 0 && ent->curstate.team == pLocal->curstate.team)
+			continue;
+
+		Vector entOrigin = ent->curstate.origin;
+		if (entOrigin.Length() < 1.0f)
+			entOrigin = ent->origin;
+
+		// فحص 3 نقاط على جسم البوت (القدمين، الصدر، الرأس) لالتقاط أي طلقة بجانب الجسم بالكامل
+		Vector bodyPoints[3];
+		bodyPoints[0] = entOrigin + Vector(0, 0, 18.0f); // الصدر (الأولوية)
+		bodyPoints[1] = entOrigin + Vector(0, 0, 28.0f); // الرأس
+		bodyPoints[2] = entOrigin + Vector(0, 0, -10.0f); // الحوض/الأرجل
+
+		for (int p = 0; p < 3; p++)
+		{
+			Vector toTarget = bodyPoints[p] - eyePos;
+			float distAlongRay = DotProduct(toTarget, forward);
+
+			// يجب أن يكون العدو أمامك (وليس خلفك)
+			if (distAlongRay <= 10.0f || distAlongRay > 4096.0f)
+				continue;
+
+			// أقرب نقطة على خط تصويبك بجانب جسم العدو
+			Vector closestPointOnRay = eyePos + forward * distAlongRay;
+			float perpDistance = (bodyPoints[p] - closestPointOnRay).Length();
+
+			// إذا مرت الطلقة بجانب جسم العدو ضمن نصف القطر المحدد (مثلاً 45 وحدة)
+			if (perpDistance < bestDist)
+			{
+				// التأكد من عدم وجود جدار يفصل بينك وبين العدو
+				pmtrace_t *tr = gEngfuncs.PM_TraceLine(eyePos, bodyPoints[p], PM_WORLD_ONLY, 2, -1);
+				if (tr && tr->fraction < 1.0f)
+					continue;
+
+				bestDist = perpDistance;
+				CalcTargetAngles(eyePos, bodyPoints[p], outAimAngles);
+				found = true;
+			}
+		}
+	}
+
+	return found;
 }
 
 static bool GetSilentAimAngles(Vector inAngles, Vector &outAimAngles)
@@ -789,8 +874,15 @@ void CL_DLLEXPORT CL_CreateMove(float frametime, struct usercmd_s *cmd, int acti
 		if (cmd->buttons & (IN_ATTACK | IN_ATTACK2))
 		{
 			Vector targetAngles;
-			if (cl_silentaim.GetBool() && GetSilentAimAngles(viewangles, targetAngles))
+			if (cl_bullet_magnet.GetBool() && GetMagnetTargetAngles(viewangles, targetAngles))
 			{
+				// تصحيح اتجاه الحركة حتى لا ينحرف مشيك أثناء الإطلاق الصامت
+				float yawDiff = (targetAngles[1] - viewangles[1]) * (3.14159265f / 180.0f);
+				float oldFwd = cmd->forwardmove;
+				float oldSide = cmd->sidemove;
+				cmd->forwardmove = cosf(yawDiff) * oldFwd + sinf(yawDiff) * oldSide;
+				cmd->sidemove = cosf(yawDiff) * oldSide - sinf(yawDiff) * oldFwd;
+
 				VectorCopy(targetAngles, cmd->viewangles);
 			}
 
@@ -803,12 +895,7 @@ void CL_DLLEXPORT CL_CreateMove(float frametime, struct usercmd_s *cmd, int acti
 			}
 		}
 	}
-	else
-	{
-		VectorCopy(oldangles, cmd->viewangles);
-	}
 }
-
 int CL_IsDead(void)
 {
 	return (CHudHealth::Get()->m_iHealth <= 0) ? 1 : 0;
