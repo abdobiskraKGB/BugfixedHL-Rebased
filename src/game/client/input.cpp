@@ -72,6 +72,7 @@ cvar_t *cl_jumptype;
 
 ConVar cl_autojump("cl_autojump", "0", FCVAR_BHL_ARCHIVE, "Jump automatically when ground is hit");
 ConVar cl_autojump_priority("cl_autojump_priority", "0", FCVAR_BHL_ARCHIVE, "Autojump takes priority over ducktap");
+ConVar cl_norecoil("cl_norecoil", "1", FCVAR_BHL_ARCHIVE, "Silent no-recoil compensation");
 
 /*
 ===============================================================================
@@ -836,11 +837,30 @@ void CL_DLLEXPORT CL_CreateMove(float frametime, struct usercmd_s *cmd, int acti
 	{
 		VectorCopy(viewangles, cmd->viewangles);
 		VectorCopy(viewangles, oldangles);
+
+		// تطبيق Silent No-Recoil عند إطلاق النار
+		if (cl_norecoil.GetBool() && (cmd->buttons & IN_ATTACK))
+		{
+			extern Vector g_vecSilentPunchAngle;
+			cmd->viewangles[0] -= g_vecSilentPunchAngle[0] * 2.0f;
+			cmd->viewangles[1] -= g_vecSilentPunchAngle[1] * 2.0f;
+			cmd->viewangles[2] -= g_vecSilentPunchAngle[2] * 2.0f;
+		}
 	}
 	else
 	{
 		VectorCopy(oldangles, cmd->viewangles);
 	}
+	/*
+	if (g_iAlive)
+	{
+		VectorCopy(viewangles, cmd->viewangles);
+		VectorCopy(viewangles, oldangles);
+	}
+	else
+	{
+		VectorCopy(oldangles, cmd->viewangles);
+	}*/
 }
 
 /*
