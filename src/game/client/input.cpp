@@ -73,6 +73,9 @@ cvar_t *cl_jumptype;
 ConVar cl_autojump("cl_autojump", "0", FCVAR_BHL_ARCHIVE, "Jump automatically when ground is hit");
 ConVar cl_autojump_priority("cl_autojump_priority", "0", FCVAR_BHL_ARCHIVE, "Autojump takes priority over ducktap");
 ConVar cl_norecoil("cl_norecoil", "1", FCVAR_BHL_ARCHIVE, "Silent no-recoil compensation");
+ConVar cl_silentaim("cl_silentaim", "1", FCVAR_BHL_ARCHIVE, "Enable silent aim assist against bots");
+ConVar cl_silentaim_fov("cl_silentaim_fov", "15.0", FCVAR_BHL_ARCHIVE, "Silent aim FOV radius in degrees");
+ConVar cl_silentaim_height("cl_silentaim_height", "20.0", FCVAR_BHL_ARCHIVE, "Target Z offset (18=chest, 28=head)");
 
 /*
 ===============================================================================
@@ -718,6 +721,82 @@ void CL_AdjustAngles(float frametime, float *viewangles)
 		viewangles[ROLL] = -50;
 }
 
+#include "cl_entity.h"
+#include "pmtrace.h"
+#include "pm_defs.h"
+#include "event_api.h"
+
+static float CalcAngleDistance(const Vector &ang1, const Vector &ang2)
+{
+	float dp = ang1[0] - ang2[0];
+	float dy = ang1[1] - ang2[1];
+	while (dy > 180.0f) dy -= 360.0f;
+	while (dy < -180.0f) dy += 360.0f;
+	return sqrtf(dp * dp + dy * dy);
+}
+
+static void CalcTargetAngles(const Vector &src, const Vector &dst, Vector &angles)
+{
+	Vector delta = dst - src;
+	float hyp = sqrtf(delta[0] * delta[0] + delta[1] * delta[1]);
+	angles[0] = -atan2f(delta[2], hyp) * (180.0f / 3.14159265f);
+	angles[1] = atan2f(delta[1], delta[0]) * (180.0f / 3.14159265f);
+	angles[2] = 0.0f;
+}
+
+static bool GetSilentAimAngles(const Vector ¤tAngles, Vector &outAimAngles)
+{
+	cl_entity_t *pLocal = gEngfuncs.GetLocalPlayer();
+	if (!pLocal)
+		return false;
+
+	// حساب موقع عين اللاعب
+	Vector eyePos = pLocal->origin;
+	Vector viewOfs;
+	gEngfuncs.pEventAPI->EV_LocalPlayerViewheight(viewOfs);
+	eyePos = eyePos + viewOfs;
+
+	float bestFov = cl_silentaim_fov.GetFloat();
+	bool found = false;
+
+	for (int i = 1; i <= gEngfuncs.GetMaxClients(); i++)
+	{
+		if (i == pLocal->index)
+			continue;
+
+		cl_entity_t *ent = gEngfuncs.GetEntityByIndex(i);
+		if (!ent || !ent->player || ent->curstate.messagenum != pLocal->curstate.messagenum)
+			continue;
+
+		// تجاهل اللاعبين الموتى أو المتفرجين
+		if (ent->curstate.solid == SOLID_NOT || ent->curstate.effects & EF_NODRAW)
+			continue;
+
+		// نقطة الهدف (منتصف الجسم / الصدر أو الرأس)
+		Vector targetPos = ent->origin;
+		targetPos[2] += cl_silentaim_height.GetFloat();
+
+		// فحص عدم وجود جدار يفصل بينك وبين البوت
+		pmtrace_t tr;
+		gEngfuncs.pEventAPI->EV_SetTraceHull(2);
+		gEngfuncs.pEventAPI->EV_PlayerTrace(eyePos, targetPos, PM_GLASS_IGNORE | PM_STUDIO_BOX, -1, &tr);
+		if (tr.fraction < 1.0f && tr.ent != ent->index)
+			continue;
+
+		Vector aimAng;
+		CalcTargetAngles(eyePos, targetPos, aimAng);
+
+		float fov = CalcAngleDistance(currentAngles, aimAng);
+		if (fov < bestFov)
+		{
+			bestFov = fov;
+			outAimAngles = aimAng;
+			found = true;
+		}
+	}
+
+	return found;
+}
 /*
 ================
 CL_CreateMove
@@ -838,18 +917,23 @@ void CL_DLLEXPORT CL_CreateMove(float frametime, struct usercmd_s *cmd, int acti
 		VectorCopy(viewangles, cmd->viewangles);
 		VectorCopy(viewangles, oldangles);
 
-		// تطبيق Silent No-Recoil عند إطلاق النار
-		if (cl_norecoil.GetBool() && (cmd->buttons & IN_ATTACK))
+		// تطبيق Silent Aim + No-Recoil عند الضغط على زر إطلاق النار
+		if (cmd->buttons & (IN_ATTACK | IN_ATTACK2))
 		{
-			extern Vector g_vecSilentPunchAngle;
-			cmd->viewangles[0] -= g_vecSilentPunchAngle[0] * 2.0f;
-			cmd->viewangles[1] -= g_vecSilentPunchAngle[1] * 2.0f;
-			cmd->viewangles[2] -= g_vecSilentPunchAngle[2] * 2.0f;
+			Vector targetAngles;
+			if (cl_silentaim.GetBool() && GetSilentAimAngles(viewangles, targetAngles))
+			{
+				VectorCopy(targetAngles, cmd->viewangles);
+			}
+
+			if (cl_norecoil.GetBool())
+			{
+				extern Vector g_vecSilentPunchAngle;
+				cmd->viewangles[0] -= g_vecSilentPunchAngle[0] * 2.0f;
+				cmd->viewangles[1] -= g_vecSilentPunchAngle[1] * 2.0f;
+				cmd->viewangles[2] -= g_vecSilentPunchAngle[2] * 2.0f;
+			}
 		}
-	}
-	else
-	{
-		VectorCopy(oldangles, cmd->viewangles);
 	}
 	/*
 	if (g_iAlive)
