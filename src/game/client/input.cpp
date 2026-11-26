@@ -641,32 +641,37 @@ static bool GetSilentAimAngles(Vector inAngles, Vector &outAimAngles)
 	float bestFov = cl_silentaim_fov.GetFloat();
 	bool found = false;
 
-	for (int i = 1; i <= gEngfuncs.GetMaxClients(); i++)
+	for (int i = 1; i <= 32; i++)
 	{
 		if (i == pLocal->index)
 			continue;
 
 		cl_entity_t *ent = gEngfuncs.GetEntityByIndex(i);
-		if (!ent || !ent->player)
+		if (!ent)
 			continue;
 
-		if (ent->curstate.messagenum != pLocal->curstate.messagenum)
+		// التحقق من أن الكيان لاعب حي وموجود
+		if (!ent->player)
 			continue;
 		if (ent->curstate.solid == SOLID_NOT || (ent->curstate.effects & EF_NODRAW))
 			continue;
-		if (ent->curstate.health <= 0 && ent->curstate.movetype == MOVETYPE_NONE)
+		if (ent->curstate.movetype == MOVETYPE_NONE || ent->curstate.movetype == MOVETYPE_NOCLIP)
+			continue;
+
+		// تجاهل اللاعبين في نفس الفريق (في حال وجود لعب جماعي)
+		if (pLocal->curstate.team != 0 && ent->curstate.team == pLocal->curstate.team)
 			continue;
 
 		Vector targetPos = ent->curstate.origin;
+		if (targetPos.Length() < 1.0f)
+			targetPos = ent->origin;
+
 		targetPos[2] += cl_silentaim_height.GetFloat();
 
-		pmtrace_t *tr = gEngfuncs.PM_TraceLine(eyePos, targetPos, PM_TRACELINE_PHYSENTSONLY, 2, -1);
-		if (tr && tr->fraction < 0.95f)
-		{
-			int hitEnt = gEngfuncs.pEventAPI->EV_IndexFromTrace(tr);
-			if (hitEnt != ent->index)
-				continue;
-		}
+		// فحص العوائق (الجدران فقط باستخدام PM_WORLD_ONLY)
+		pmtrace_t *tr = gEngfuncs.PM_TraceLine(eyePos, targetPos, PM_WORLD_ONLY, 2, -1);
+		if (tr && tr->fraction < 1.0f)
+			continue;
 
 		Vector aimAng;
 		CalcTargetAngles(eyePos, targetPos, aimAng);
