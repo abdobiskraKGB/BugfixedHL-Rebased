@@ -74,6 +74,7 @@ int v_cameraMode = CAM_MODE_FOCUS;
 qboolean v_resetCamera = 1;
 
 Vector ev_punchangle;
+Vector g_vecSilentPunchAngle; // تخزين زاوية الارتداد لتعويضها بصمت في input.cpp
 
 // Used in model rendering code for view model attachment reprojection
 Vector g_vViewOrigin;
@@ -730,10 +731,25 @@ void V_CalcNormalRefdef(struct ref_params_s *pparams)
 	}
 
 	// Add in the punchangle, if any
-	VectorAdd(pparams->viewangles, pparams->punchangle, pparams->viewangles);
+	/*VectorAdd(pparams->viewangles, pparams->punchangle, pparams->viewangles);
 
 	// Include client side punch, too
 	VectorAdd(pparams->viewangles, (float *)&ev_punchangle, pparams->viewangles);
+
+	V_DropPunchAngle(pparams->frametime, (float *)&ev_punchangle);*/
+
+	// حفظ مجموع الارتداد (السيرفر + العميل) لاستخدامه في Silent No-Recoil
+	VectorAdd(pparams->punchangle, (float *)&ev_punchangle, g_vecSilentPunchAngle);
+
+	extern ConVar cl_norecoil;
+	if (!cl_norecoil.GetBool())
+	{
+		// Add in the punchangle, if any
+		VectorAdd(pparams->viewangles, pparams->punchangle, pparams->viewangles);
+
+		// Include client side punch, too
+		VectorAdd(pparams->viewangles, (float *)&ev_punchangle, pparams->viewangles);
+	}
 
 	V_DropPunchAngle(pparams->frametime, (float *)&ev_punchangle);
 
